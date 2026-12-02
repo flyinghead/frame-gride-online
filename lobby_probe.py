@@ -8,6 +8,7 @@ import selectors
 import socket
 import time
 import discord
+import status
 
 #LOG_PATH = Path(__file__).resolve().parent / 'lobby-probe.jsonl'
 CMD_RE = re.compile(rb'^(\d+)\s+(\d+)\s+(\d+)\s+([A-Z0-9_]+)(?:\s+(.*))?$', re.DOTALL)
@@ -117,6 +118,7 @@ class LobbyServer:
             team.member_peers = [p for p in team.member_peers if p != client.peer_addr]
             if not team.member_peers:
                 self.teams.pop((team.channel, team.name), None)
+                status.deleteGame()
         client.team_name = b''
 
     def _team_members(self, team: TeamState) -> list[ClientSession]:
@@ -214,6 +216,7 @@ class LobbyServer:
                 self._remove_from_team(client)
             client.channel = channel
             self.discord_new_player(client)
+            status.join(peer_addr[0], peer_addr[1], client.nick_bytes.decode("shift_jis"))
             payload = b'102 ' + channel + b' ' + client.nick_bytes
             return self._broadcast(self._channel_recipients(client, channel), payload)
 
@@ -322,6 +325,7 @@ class LobbyServer:
             self.teams[(chan, team_name)] = team
             client.team_name = team_name
             self.discord_new_team(client)
+            status.createGame()
             flags = b'8' if password else b'0'
             payload = (
                 b'120 ' + team_name + b' ' + client.nick_bytes + b' '
@@ -434,6 +438,8 @@ class LobbyServer:
         if cmd == b'QUIT':
             self._remove_from_team(client)
             client.channel = b''
+            # FIXME verify that clients time out and are removed from the list
+            status.leave(peer_addr[0], peer_addr[1], client.nick_bytes.decode("shift_jis"))
             self.clients.pop(peer_addr, None)
             return []
 
@@ -480,6 +486,7 @@ def main() -> None:
         sockets[port] = sock
 
     log_event({'listening': [['localhost', 9600], ['localhost', 9601]], 'mode': 'lobby_probe'})
+    status.init()
     pending_sends: list[tuple[float, socket.socket, tuple[str, int], bytes]] = []
     server = LobbyServer()
 
@@ -525,6 +532,7 @@ def main() -> None:
     finally:
         for sock in sockets.values():
             sock.close()
+        status.term()
 
 
 if __name__ == '__main__':
